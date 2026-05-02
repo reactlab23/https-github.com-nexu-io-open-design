@@ -15,6 +15,14 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prebuild:electron": "pnpm build",
+    "build:electron": "electron-builder --config ../../electron-builder.yml --dir",
+    "prebuild:dist": "pnpm build",
+    "build:dist": "electron-builder --config ../../electron-builder.yml",
+    "prebuild:mac": "pnpm build",
+    "build:mac": "electron-builder --config ../../electron-builder.yml --mac",
+    "prebuild:win": "pnpm build",
+    "build:win": "electron-builder --config ../../electron-builder.yml --win",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
