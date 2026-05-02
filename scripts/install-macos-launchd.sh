@@ -44,7 +44,7 @@ echo "Open Design directory: $OPENDESIGN_DIR"
 # Create logs directory if it doesn't exist
 mkdir -p "$LOG_DIR"
 
-# Create the plist content with proper shell wrapper
+# Create the plist content pointing to start-service.sh
 PLIST_CONTENT="<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
@@ -54,20 +54,7 @@ PLIST_CONTENT="<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/sh</string>
-		<string>-c</string>
-		<string>
-# Load nvm
-export NVM_DIR=\"\$HOME/.nvm\"
-[ -s \"\$NVM_DIR/nvm.sh\" ] && . \"\$NVM_DIR/nvm.sh\"
-
-# Load shell profile for PATH
-[ -f \"\$HOME/.zshrc\" ] && . \"\$HOME/.zshrc\" 2>/dev/null || true
-[ -f \"\$HOME/.bashrc\" ] && . \"\$HOME/.bashrc\" 2>/dev/null || true
-
-# Navigate to open-design and start the service
-cd \"$OPENDESIGN_DIR\" || exit 1
-pnpm tools-dev start web --daemon-port $DAEMON_PORT --web-port $WEB_PORT
-		</string>
+		<string>$OPENDESIGN_DIR/scripts/start-service.sh</string>
 	</array>
 	<key>WorkingDirectory</key>
 	<string>$OPENDESIGN_DIR</string>
