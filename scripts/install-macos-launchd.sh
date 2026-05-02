@@ -102,8 +102,8 @@ echo -e "${GREEN}✅${NC} Daemon port: $DAEMON_PORT"
 echo -e "${GREEN}✅${NC} Web port: $WEB_PORT"
 echo -e "${GREEN}✅${NC} Open Design directory: $OPENDESIGN_DIR"
 
-# Load the plist
-launchctl load "$PLIST_FILE"
+# Load the plist（使用 bootstrap，macOS Big Sur+ 正確語法）
+launchctl bootstrap gui/$(id -u) "$PLIST_FILE"
 
 if [ $? -eq 0 ]; then
     echo -e "${GREEN}✅${NC} LaunchAgent loaded successfully"
@@ -137,6 +137,6 @@ echo "To view logs:"
 echo "  tail -f $LOG_FILE"
 echo ""
 echo "To uninstall:"
-echo "  launchctl unload $PLIST_FILE"
+echo "  launchctl bootout gui/$(id -u) $PLIST_FILE"
 echo "  rm $PLIST_FILE"
 

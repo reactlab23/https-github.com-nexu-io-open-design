@@ -83,7 +83,7 @@ jobs:
     name: Publish Release
     needs: [build-mac, build-win]
     runs-on: ubuntu-latest
-    if: success()
+    if: ${{ needs.build-mac.result == 'success' && needs.build-win.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
       
