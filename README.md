@@ -113,6 +113,62 @@ OD stands on four open-source shoulders:
 </tr>
 </table>
 
+## Quick Start
+
+### Local (macOS / Linux)
+
+#### One-Line Install (macOS)
+
+```bash
+bash <(curl -s https://raw.githubusercontent.com/nexu-io/open-design/main/scripts/install.sh)
+```
+
+<details>
+<summary><b>What this does</b></summary>
+
+- Checks / installs Node 24 (via nvm)
+- Checks / installs pnpm
+- Installs better-sqlite3 native module (with macOS 15+ xcrun fallback)
+- Builds Open Design
+- Registers as a macOS LaunchAgent (auto-starts on login)
+- Prints `http://localhost:7457` URL
+
+**After installation:** Log out and log back in (or `launchctl start com.open-design.app`), then open `http://localhost:7457`.
+
+If Gatekeeper warns on first launch: right-click the app → "Open" → "Open" again to bypass.
+
+</details>
+
+#### Manual Setup (all platforms)
+
+```bash
+git clone https://github.com/nexu-io/open-design.git
+cd open-design
+pnpm install
+pnpm tools-dev start web
+# Visit http://localhost:7457
+```
+
+### Vercel (web only)
+
+```bash
+vercel env add OPENAI_API_KEY
+vercel env add VITE_SUPABASE_URL
+vercel env add VITE_SUPABASE_ANON_KEY
+vercel deploy --prod
+```
+
+### Docker
+
+```dockerfile
+FROM node:24-alpine
+WORKDIR /app
+COPY . .
+RUN pnpm install
+EXPOSE 7456 7457
+CMD ["pnpm", "tools-dev", "start", "web"]
+```
+
 ## Skills
 
 **31 skills ship in the box.** Each is a folder under [`skills/`](skills/) following the Claude Code [`SKILL.md`][skill] convention with an extended `od:` frontmatter that the daemon parses verbatim — `mode`, `platform`, `scenario`, `preview.type`, `design_system.requires`, `default_for`, `featured`, `fidelity`, `speaker_notes`, `animations`, `example_prompt` ([`apps/daemon/src/skills.ts`](apps/daemon/src/skills.ts)).
