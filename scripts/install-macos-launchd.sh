@@ -38,6 +38,12 @@ if [ ! -f "$OPENDESIGN_DIR/pnpm-workspace.yaml" ] || [ ! -d "$OPENDESIGN_DIR/app
     fi
 fi
 
+# Verify this is actually an open-design installation
+if ! grep -q '"name".*"open-design"' "$OPENDESIGN_DIR/package.json" 2>/dev/null; then
+    echo -e "${RED}❌${NC} Directory '$OPENDESIGN_DIR' does not appear to be a valid open-design installation"
+    exit 1
+fi
+
 echo "Installing Open Design LaunchAgent..."
 echo "Open Design directory: $OPENDESIGN_DIR"
 

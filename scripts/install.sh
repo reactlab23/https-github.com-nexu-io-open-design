@@ -4,6 +4,7 @@
 # Idempotent: safe to run multiple times
 
 set -e
+set -o pipefail
 
 # Colors for output
 RED='\033[0;31m'
@@ -19,8 +20,20 @@ NODE_VERSION="24"
 PNPM_VERSION="10.33.2"
 
 # Detect Open Design directory
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OPENDESIGN_DIR="$(dirname "$SCRIPT_DIR")"
+# Handle both normal execution and bash <(curl ...) pipe mode
+if [[ "${BASH_SOURCE[0]}" == /dev/fd/* ]] || [[ -z "${BASH_SOURCE[0]}" ]]; then
+    if [[ -f "$PWD/pnpm-workspace.yaml" ]] && grep -q '"name".*"open-design"' "$PWD/package.json" 2>/dev/null; then
+        OPENDESIGN_DIR="$PWD"
+    else
+        echo "Error: Run this script from within an open-design checkout."
+        echo "  git clone https://github.com/nexu-io/open-design.git"
+        echo "  cd open-design && bash scripts/install.sh"
+        exit 1
+    fi
+else
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    OPENDESIGN_DIR="$(dirname "$SCRIPT_DIR")"
+fi
 
 echo ""
 echo -e "${BLUE}═══════════════════════════════════════════════════════════${NC}"
@@ -102,10 +115,14 @@ fi
 # Check for port conflicts
 echo -e "${YELLOW}Checking port availability...${NC}"
 for port in $DAEMON_PORT $WEB_PORT; do
-    if lsof -ti:$port &> /dev/null; then
-        PROCESS=$(lsof -ti:$port)
-        PROCESS_NAME=$(ps -p $PROCESS -o comm=)
-        
+    if lsof -ti:"$port" &> /dev/null; then
+        PROCESS=$(lsof -ti:"$port")
+        if ! [[ "$PROCESS" =~ ^[0-9]+$ ]]; then
+            echo -e "  ${YELLOW}⚠️${NC} Could not determine PID for port $port, skipping check"
+            continue
+        fi
+        PROCESS_NAME=$(ps -p "$PROCESS" -o comm= 2>/dev/null || echo "unknown")
+
         # Check if it's our own process
         if [[ "$PROCESS_NAME" != *"open-design"* ]] && [[ "$PROCESS_NAME" != *"tools-dev"* ]] && [[ "$PROCESS_NAME" != *"daemon"* ]]; then
             echo -e "  ${RED}❌${NC} Port $port is occupied by $PROCESS_NAME (PID: $PROCESS)"
@@ -115,7 +132,7 @@ for port in $DAEMON_PORT $WEB_PORT; do
             echo ""
             echo "Solutions:"
             echo "1. Stop the process: kill $PROCESS"
-            echo "2. Use different ports (advanced): edit $OPENDESIGN_DIR/scripts/install.sh"
+            echo "2. Use different ports (advanced): edit \"$OPENDESIGN_DIR/scripts/install.sh\""
             echo ""
             exit 1
         else
@@ -141,7 +158,7 @@ else
         
         # Check if the patch already exists
         GYP_FILE="node_modules/@mapbox/node-pre-gyp/lib/build.js"
-        if [ -f "$GYP_FILE" ] && grep -q "xcrun --version-check" "$GYP_FILE" 2>/dev/null; then
+        if [ -f "$GYP_FILE" ] && grep -q "xcrun --version-check" "$GYP_FILE" 2>/dev/null && [ -r "$GYP_FILE" ]; then
             echo -e "  ${GREEN}✅${NC} Patch already applied"
         else
             # The patch will be applied automatically when pnpm install runs

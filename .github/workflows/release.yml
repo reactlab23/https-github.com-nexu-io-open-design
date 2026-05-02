@@ -32,7 +32,7 @@ jobs:
         run: pnpm -C apps/desktop run build
       
       - name: Build macOS DMG (${{ matrix.arch }})
-        run: pnpm -C apps/desktop run build:mac
+        run: pnpm -C apps/desktop run build:mac -- --${{ matrix.arch }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
       
@@ -99,12 +99,19 @@ jobs:
           find artifacts -name "*.exe" -type f -exec mv {} release/ \;
           ls -la release/
       
+      - name: Generate checksums
+        run: |
+          cd release
+          sha256sum *.dmg *.exe 2>/dev/null > SHA256SUMS.txt || shasum -a 256 *.dmg *.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
           files: |
             release/*.dmg
             release/*.exe
+            release/SHA256SUMS.txt
           draft: false
           prerelease: false
           body: |
