@@ -156,6 +156,8 @@ export const fa: Dict = {
   'promptTemplates.openSource': 'دیدن منبع اصلی',
   'promptTemplates.openFullscreen': 'باز کردن پیش‌نمایش تمام‌صفحه',
   'promptTemplates.closeFullscreen': 'بستن پیش‌نمایش تمام‌صفحه',
+  'promptTemplates.allSources': 'همهٔ منابع',
+  'promptTemplates.sourceFilterAria': 'فیلتر بر اساس منبع',
   'promptTemplates.retry': 'تلاش دوباره',
 
   'newproj.tabPrototype': 'نمونه اولیه',
