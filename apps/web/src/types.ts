@@ -12,6 +12,15 @@ import type {
   DeployProjectFileResponse,
   DesignSystemDetail,
   DesignSystemSummary,
+  LiveArtifact,
+  LiveArtifactDetailResponse,
+  LiveArtifactListResponse,
+  LiveArtifactPreview,
+  LiveArtifactRefreshStatus,
+  LiveArtifactStatus,
+  LiveArtifactSummary,
+  LiveArtifactTile,
+  LiveArtifactTileRefreshStatus,
   MediaAspect,
   ProjectDeploymentsResponse,
   PersistedAgentEvent,
@@ -37,6 +46,79 @@ import type {
 
 export type ExecMode = 'daemon' | 'api';
 export type ApiProtocol = 'anthropic' | 'openai' | 'azure' | 'google';
+
+export type LiveArtifactTabId = `live:${string}`;
+export type ProjectWorkspaceTabId = string | LiveArtifactTabId;
+
+export function liveArtifactTabId(artifactId: string): LiveArtifactTabId {
+  return `live:${artifactId}`;
+}
+
+export function isLiveArtifactTabId(tabId: string): tabId is LiveArtifactTabId {
+  return tabId.startsWith('live:') && tabId.length > 'live:'.length;
+}
+
+export function liveArtifactIdFromTabId(tabId: LiveArtifactTabId): string {
+  return tabId.slice('live:'.length);
+}
+
+export type LiveArtifactViewerTab =
+  | 'preview'
+  | 'code'
+  | 'data'
+  | 'refresh-history';
+
+export interface ProjectFileWorkspaceEntry {
+  kind: 'file';
+  tabId: string;
+  name: string;
+  file: ProjectFile;
+}
+
+export interface LiveArtifactWorkspaceEntry {
+  kind: 'live-artifact';
+  tabId: LiveArtifactTabId;
+  artifactId: string;
+  projectId: string;
+  title: string;
+  slug: string;
+  status: LiveArtifactStatus;
+  refreshStatus: LiveArtifactRefreshStatus;
+  pinned: boolean;
+  preview: LiveArtifactPreview;
+  hasDocument: boolean;
+  updatedAt: string;
+  lastRefreshedAt?: string;
+}
+
+export type ProjectWorkspaceEntry = ProjectFileWorkspaceEntry | LiveArtifactWorkspaceEntry;
+
+export function liveArtifactSummaryToWorkspaceEntry(
+  liveArtifact: LiveArtifactSummary,
+): LiveArtifactWorkspaceEntry {
+  const entry: LiveArtifactWorkspaceEntry = {
+    kind: 'live-artifact',
+    tabId: liveArtifactTabId(liveArtifact.id),
+    artifactId: liveArtifact.id,
+    projectId: liveArtifact.projectId,
+    title: liveArtifact.title,
+    slug: liveArtifact.slug,
+    status: liveArtifact.status,
+    refreshStatus: liveArtifact.refreshStatus,
+    pinned: liveArtifact.pinned,
+    preview: liveArtifact.preview,
+    hasDocument: liveArtifact.hasDocument,
+    updatedAt: liveArtifact.updatedAt,
+  };
+  if (liveArtifact.lastRefreshedAt) entry.lastRefreshedAt = liveArtifact.lastRefreshedAt;
+  return entry;
+}
+
+export interface LiveArtifactPreviewRequest {
+  projectId: string;
+  artifactId: string;
+  previewUrl: string;
+}
 
 export interface MediaProviderCredentials {
   apiKey: string;
@@ -168,6 +250,7 @@ export interface AppConfig {
   // this is set so refreshing the page doesn't re-prompt.
   onboardingCompleted?: boolean;
   mediaProviders?: Record<string, MediaProviderCredentials>;
+  composio?: ComposioSettings;
   // Per-CLI model picker state, keyed by agent id (e.g. `gemini`, `codex`).
   // Pre-existing configs without this field fall through to the agent's
   // declared default.
@@ -183,6 +266,12 @@ export interface AppConfig {
   // configs that pre-date the feature land at `undefined`, which the loader
   // normalizes to a safe default (everything off).
   notifications?: NotificationsConfig;
+}
+
+export interface ComposioSettings {
+  apiKey?: string;
+  apiKeyConfigured?: boolean;
+  apiKeyTail?: string;
 }
 
 export type AgentEvent = PersistedAgentEvent;
@@ -246,6 +335,14 @@ export type {
   DeployProjectFileResponse,
   DesignSystemDetail,
   DesignSystemSummary,
+  LiveArtifact,
+  LiveArtifactDetailResponse,
+  LiveArtifactListResponse,
+  LiveArtifactRefreshStatus,
+  LiveArtifactStatus,
+  LiveArtifactSummary,
+  LiveArtifactTile,
+  LiveArtifactTileRefreshStatus,
   MediaAspect,
   ProjectDeploymentsResponse,
   Project,
@@ -269,6 +366,6 @@ export type {
 };
 
 export interface OpenTabsState {
-  tabs: string[];
-  active: string | null;
+  tabs: ProjectWorkspaceTabId[];
+  active: ProjectWorkspaceTabId | null;
 }

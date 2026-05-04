@@ -13,6 +13,7 @@ import {
   deletePreviewComment,
   fetchPreviewComments,
   fetchDesignSystem,
+  fetchLiveArtifacts,
   fetchProjectFiles,
   fetchSkill,
   patchPreviewCommentStatus,
@@ -30,6 +31,7 @@ import {
 import { playSound, showCompletionNotification } from '../utils/notifications';
 import { DEFAULT_NOTIFICATIONS } from '../state/config';
 import type { TodoItem } from '../runtime/todos';
+import { isLiveArtifactTabId, liveArtifactTabId } from '../types';
 import {
   createConversation,
   deleteConversation as deleteConversationApi,
@@ -58,6 +60,7 @@ import type {
   PreviewCommentTarget,
   ProjectFile,
   ProjectTemplate,
+  LiveArtifactSummary,
   SkillSummary,
 } from '../types';
 import {
@@ -135,6 +138,8 @@ export function ProjectView({
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const [filesRefresh, setFilesRefresh] = useState(0);
   const [projectFiles, setProjectFiles] = useState<ProjectFile[]>([]);
+  const [liveArtifacts, setLiveArtifacts] = useState<LiveArtifactSummary[]>([]);
+  const [latestLiveArtifactEvent, setLatestLiveArtifactEvent] = useState<AgentEvent | null>(null);
   // The persisted set of open tabs + active tab. Persisted via PUT on every
   // change; loaded once when the project mounts.
   const [openTabsState, setOpenTabsState] = useState<OpenTabsState>({
@@ -338,6 +343,17 @@ export function ProjectView({
     return next;
   }, [project.id]);
 
+  const refreshLiveArtifacts = useCallback(async (): Promise<LiveArtifactSummary[]> => {
+    const next = await fetchLiveArtifacts(project.id);
+    setLiveArtifacts(next);
+    return next;
+  }, [project.id]);
+
+  const refreshWorkspaceItems = useCallback(async (): Promise<ProjectFile[]> => {
+    const [nextFiles] = await Promise.all([refreshProjectFiles(), refreshLiveArtifacts()]);
+    return nextFiles;
+  }, [refreshLiveArtifacts, refreshProjectFiles]);
+
   const requestOpenFile = useCallback((name: string) => {
     if (!name) return;
     setOpenRequest({ name, nonce: Date.now() });
@@ -361,8 +377,8 @@ export function ProjectView({
   // agent has written anything still see the user's pasted images.
   useEffect(() => {
     if (!daemonLive) return;
-    void refreshProjectFiles();
-  }, [daemonLive, refreshProjectFiles, filesRefresh]);
+    void refreshWorkspaceItems();
+  }, [daemonLive, refreshWorkspaceItems, filesRefresh]);
 
   // Live-reload: when the daemon's chokidar watcher reports a file change,
   // bump filesRefresh so the file list refetches with new mtimes — which
@@ -386,7 +402,9 @@ export function ProjectView({
   // history stack doesn't fill with every tab click.
   const lastSyncedFileRef = useRef<string | null>(null);
   useEffect(() => {
-    const target = openTabsState.active && projectFileNames.has(openTabsState.active)
+    const target = openTabsState.active && (
+      projectFileNames.has(openTabsState.active) || isLiveArtifactTabId(openTabsState.active)
+    )
       ? openTabsState.active
       : null;
     if (target === lastSyncedFileRef.current) return;
@@ -875,6 +893,21 @@ export function ProjectView({
       const pushEvent = (ev: AgentEvent) => {
         textBuffer.flush();
         updateAssistant((prev) => ({ ...prev, events: [...(prev.events ?? []), ev] }));
+        if (ev.kind === 'live_artifact') {
+          setLatestLiveArtifactEvent(ev);
+          void refreshLiveArtifacts().then(() => {
+            requestOpenFile(liveArtifactTabId(ev.artifactId));
+          });
+          onProjectsRefresh();
+          return;
+        }
+        if (ev.kind === 'live_artifact_refresh') {
+          setLatestLiveArtifactEvent(ev);
+          void refreshLiveArtifacts();
+          onProjectsRefresh();
+          return;
+        }
+        persistAssistantSoon();
         persistAssistantSoon();
         // Track Write tool invocations so we can auto-open the destination
         // file the moment the agent finishes writing it. The file-creating
@@ -1097,6 +1130,8 @@ export function ProjectView({
       project.id,
       projectFiles,
       refreshProjectFiles,
+      refreshLiveArtifacts,
+      requestOpenFile,
       persistMessage,
       persistMessageById,
       patchAttachedStatuses,
@@ -1434,13 +1469,15 @@ export function ProjectView({
         <FileWorkspace
           projectId={project.id}
           files={projectFiles}
+          liveArtifacts={liveArtifacts}
           onRefreshFiles={() => {
-            void refreshProjectFiles();
+            void refreshWorkspaceItems();
           }}
           isDeck={isDeck}
           onExportAsPptx={handleExportAsPptx}
           streaming={streaming}
           openRequest={openRequest}
+          liveArtifactEvent={latestLiveArtifactEvent}
           tabsState={openTabsState}
           onTabsStateChange={persistTabsState}
           previewComments={previewComments}
