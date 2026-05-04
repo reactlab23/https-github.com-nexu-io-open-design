@@ -1,4 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import type {
+  Dispatch,
+  DragEvent,
+  ReactNode,
+  SetStateAction,
+  TransitionStartFunction,
+} from 'react';
 import { useT } from '../i18n';
 import type { Dict } from '../i18n/types';
 import { projectFileUrl } from '../providers/registry';
@@ -20,6 +27,18 @@ interface Props {
 }
 
 type Section = 'pages' | 'scripts' | 'images' | 'sketches' | 'other';
+type FileBrowserSection = 'folders' | Section;
+type FileRow = { type: 'file'; key: string; file: ProjectFile; depth: 0 | 1; mtime: number };
+type FolderRow = {
+  type: 'folder';
+  key: string;
+  label: string;
+  files: ProjectFile[];
+  expanded: boolean;
+  active: boolean;
+  mtime: number;
+};
+type BrowserRow = FileRow | FolderRow;
 
 const SECTION_LABEL_KEY: Record<Section, keyof Dict> = {
   pages: 'designFiles.sectionPages',
@@ -57,7 +76,10 @@ export function DesignFilesPanel({
   const [hover, setHover] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ name: string; top: number; left: number } | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const [sectionLimits, setSectionLimits] = useState<Partial<Record<Section, number>>>({});
+  const [sectionLimits, setSectionLimits] = useState<Partial<Record<FileBrowserSection, number>>>(
+    {},
+  );
+  const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
   const [isSectionExpansionPending, startSectionExpansion] = useTransition();
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
@@ -69,12 +91,24 @@ export function DesignFilesPanel({
       images: [],
       other: [],
     };
-    const sorted = [...files].sort((a, b) => b.mtime - a.mtime);
+    const sorted = files
+      .filter((file) => !topLevelFolder(file.name))
+      .sort((a, b) => b.mtime - a.mtime);
     for (const f of sorted) {
       groups[sectionFor(f)].push(f);
     }
     return groups;
   }, [files]);
+
+  const folderRows = useMemo(
+    () => buildFolderRows(files, expandedFolders, preview),
+    [expandedFolders, files, preview],
+  );
+
+  const folderCount = useMemo(
+    () => folderRows.filter((row) => row.type === 'folder').length,
+    [folderRows],
+  );
 
   // Prune stale selections when the file list or project changes.
   useEffect(() => {
@@ -187,12 +221,125 @@ export function DesignFilesPanel({
     }
   }
 
-  function handleDrop(ev: React.DragEvent<HTMLDivElement>) {
+  function handleDrop(ev: DragEvent<HTMLDivElement>) {
     ev.preventDefault();
     dragDepthRef.current = 0;
     setDraggingFiles(false);
     const dropped = Array.from(ev.dataTransfer.files ?? []);
     if (dropped.length > 0) onUploadFiles(dropped);
+  }
+
+  function toggleFolder(key: string) {
+    setExpandedFolders((current) => {
+      const next = new Set(current);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
+
+  function renderRow(row: BrowserRow) {
+    if (row.type === 'folder') {
+      const fileWord =
+        row.files.length === 1 ? t('newproj.fileSingular') : t('newproj.filePlural');
+      return (
+        <button
+          key={row.key}
+          type="button"
+          data-testid={`design-folder-row-${row.key}`}
+          className={`df-row df-folder-row ${row.expanded ? 'expanded' : ''} ${
+            row.active ? 'active' : ''
+          }`}
+          aria-expanded={row.expanded}
+          onClick={() => toggleFolder(row.key)}
+        >
+          <span className="df-row-chevron" aria-hidden>
+            <Icon name={row.expanded ? 'chevron-down' : 'chevron-right'} size={14} />
+          </span>
+          <span className="df-row-icon" data-kind="folder" aria-hidden>
+            <Icon name="folder" size={15} />
+          </span>
+          <span className="df-row-name-wrap">
+            <span className="df-row-name">{row.label}</span>
+            <span className="df-row-sub">
+              {row.files.length} {fileWord}
+            </span>
+          </span>
+          <span className="df-row-time">{relativeTime(row.mtime, t)}</span>
+        </button>
+      );
+    }
+
+    const f = row.file;
+    const active = preview === f.name;
+    const isHovered = hover === f.name;
+    return (
+      <button
+        key={row.key}
+        type="button"
+        data-testid={`design-file-row-${f.name}`}
+        className={`df-row ${row.depth > 0 ? 'nested' : ''} ${active ? 'active' : ''} ${
+          selected.has(f.name) ? 'selected' : ''
+        }`}
+        onMouseEnter={() => setHover(f.name)}
+        onMouseLeave={() => setHover((c) => (c === f.name ? null : c))}
+        onClick={() => setPreview(f.name)}
+        onDoubleClick={() => onOpenFile(f.name)}
+      >
+        <span
+          className="df-row-check"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleSelect(f.name);
+          }}
+          role="checkbox"
+          aria-checked={selected.has(f.name)}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopPropagation();
+              toggleSelect(f.name);
+            }
+          }}
+        >
+          {selected.has(f.name) ? '☑' : '☐'}
+        </span>
+        <span className="df-row-icon" data-kind={f.kind} aria-hidden>
+          {kindGlyph(f.kind)}
+        </span>
+        <span className="df-row-name-wrap">
+          <span className="df-row-name" title={f.name}>
+            {displayFileName(f.name, row.depth)}
+          </span>
+          <span className="df-row-sub">{kindLabel(f.kind, t)}</span>
+        </span>
+        <span className="df-row-time">{relativeTime(f.mtime, t)}</span>
+        <span
+          data-testid={`design-file-menu-${f.name}`}
+          className="df-row-menu"
+          style={isHovered || active ? { opacity: 1 } : undefined}
+          role="button"
+          aria-label={t('designFiles.rowMenu')}
+          onClick={(e) => {
+            e.stopPropagation();
+            const rect = (e.target as HTMLElement)
+              .closest('.df-row-menu')
+              ?.getBoundingClientRect();
+            setMenuPos({
+              name: f.name,
+              top: (rect?.bottom ?? 0) + 4,
+              left: (rect?.right ?? 0) - 160,
+            });
+          }}
+        >
+          ⋯
+        </span>
+      </button>
+    );
   }
 
   return (
@@ -252,132 +399,51 @@ export function DesignFilesPanel({
           {files.length === 0 ? (
             <div className="df-empty">{t('designFiles.empty')}</div>
           ) : (
-            SECTION_ORDER.filter((s) => grouped[s].length > 0).map((section) => {
-              const sectionFiles = grouped[section];
-              const visibleLimit = sectionLimits[section] ?? INITIAL_SECTION_FILE_LIMIT;
-              const visibleFiles = sectionFiles.slice(0, visibleLimit);
-              const hiddenCount = sectionFiles.length - visibleFiles.length;
-              return (
-              <div className="df-section" key={section}>
-                <div className="df-section-label">
-                  {t(SECTION_LABEL_KEY[section])}
-                  <span className="df-section-count">{sectionFiles.length}</span>
-                  <button
-                    type="button"
-                    className="df-select-all"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      selectAllInSection(sectionFiles);
-                    }}
-                  >
-                    {t('designFiles.selectAll')}
-                  </button>
-                  {sectionFiles.some((f) => selected.has(f.name)) ? (
-                    <button
-                      type="button"
-                      className="df-select-all"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        clearSection(sectionFiles);
-                      }}
-                    >
-                      {t('designFiles.clearSelection')}
-                    </button>
-                  ) : null}
-                </div>
-                {visibleFiles.map((f) => {
-                  const active = preview === f.name;
-                  const isHovered = hover === f.name;
-                  return (
-                    <button
-                      key={f.name}
-                      type="button"
-                      data-testid={`design-file-row-${f.name}`}
-                      className={`df-row ${active ? 'active' : ''} ${selected.has(f.name) ? 'selected' : ''}`}
-                      onMouseEnter={() => setHover(f.name)}
-                      onMouseLeave={() => setHover((c) => (c === f.name ? null : c))}
-                      onClick={() => setPreview(f.name)}
-                      onDoubleClick={() => onOpenFile(f.name)}
-                    >
-                      <span
-                        className="df-row-check"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleSelect(f.name);
-                        }}
-                        role="checkbox"
-                        aria-checked={selected.has(f.name)}
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            toggleSelect(f.name);
-                          }
-                        }}
-                      >
-                        {selected.has(f.name) ? '☑' : '☐'}
-                      </span>
-                      <span className="df-row-icon" data-kind={f.kind} aria-hidden>
-                        {kindGlyph(f.kind)}
-                      </span>
-                      <span className="df-row-name-wrap">
-                        <span className="df-row-name">{f.name}</span>
-                        <span className="df-row-sub">{kindLabel(f.kind, t)}</span>
-                      </span>
-                      <span className="df-row-time">{relativeTime(f.mtime, t)}</span>
-                      <span
-                        data-testid={`design-file-menu-${f.name}`}
-                        className="df-row-menu"
-                        style={isHovered || active ? { opacity: 1 } : undefined}
-                        role="button"
-                        aria-label={t('designFiles.rowMenu')}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const rect = (e.target as HTMLElement)
-                            .closest('.df-row-menu')
-                            ?.getBoundingClientRect();
-                          setMenuPos({
-                            name: f.name,
-                            top: (rect?.bottom ?? 0) + 4,
-                            left: (rect?.right ?? 0) - 160,
-                          });
-                        }}
-                      >
-                        ⋯
-                      </span>
-                    </button>
-                  );
-                })}
-                {hiddenCount > 0 ? (
-                  <button
-                    type="button"
-                    className="df-section-more"
-                    disabled={isSectionExpansionPending}
-                    aria-busy={isSectionExpansionPending}
-                    onClick={() =>
-                      startSectionExpansion(() => {
-                        setSectionLimits((curr) => ({
-                          ...curr,
-                          [section]: Math.min(
-                            sectionFiles.length,
-                            visibleLimit + SECTION_FILE_LIMIT_INCREMENT,
-                          ),
-                        }));
-                      })
-                    }
-                  >
-                    <Icon name={isSectionExpansionPending ? 'spinner' : 'plus'} size={12} />
-                    <span>
-                      {t('designFiles.showMore', {
-                        n: Math.min(hiddenCount, SECTION_FILE_LIMIT_INCREMENT),
-                      })}
-                    </span>
-                  </button>
-                ) : null}
-              </div>
-              );
-            })
+            <>
+              {folderRows.length > 0 ? (
+                <FileSection
+                  count={folderCount}
+                  label={t('designFiles.sectionFolders')}
+                  rows={folderRows}
+                  selectableFiles={files.filter((file) => topLevelFolder(file.name))}
+                  section="folders"
+                  sectionLimits={sectionLimits}
+                  isSectionExpansionPending={isSectionExpansionPending}
+                  renderRow={renderRow}
+                  selected={selected}
+                  selectAllInSection={selectAllInSection}
+                  clearSection={clearSection}
+                  setSectionLimits={setSectionLimits}
+                  startSectionExpansion={startSectionExpansion}
+                  t={t}
+                />
+              ) : null}
+              {SECTION_ORDER.filter((s) => grouped[s].length > 0).map((section) => (
+                <FileSection
+                  key={section}
+                  count={grouped[section].length}
+                  label={t(SECTION_LABEL_KEY[section])}
+                  rows={grouped[section].map((file) => ({
+                    type: 'file' as const,
+                    key: file.name,
+                    file,
+                    depth: 0 as const,
+                    mtime: file.mtime,
+                  }))}
+                  selectableFiles={grouped[section]}
+                  section={section}
+                  sectionLimits={sectionLimits}
+                  isSectionExpansionPending={isSectionExpansionPending}
+                  renderRow={renderRow}
+                  selected={selected}
+                  selectAllInSection={selectAllInSection}
+                  clearSection={clearSection}
+                  setSectionLimits={setSectionLimits}
+                  startSectionExpansion={startSectionExpansion}
+                  t={t}
+                />
+              ))}
+            </>
           )}
           <div
             className={`df-drop ${draggingFiles ? 'dragging' : ''}`}
@@ -468,6 +534,99 @@ export function DesignFilesPanel({
   );
 }
 
+function FileSection({
+  count,
+  label,
+  rows,
+  selectableFiles,
+  section,
+  sectionLimits,
+  isSectionExpansionPending,
+  renderRow,
+  selected,
+  selectAllInSection,
+  clearSection,
+  setSectionLimits,
+  startSectionExpansion,
+  t,
+}: {
+  count: number;
+  label: string;
+  rows: BrowserRow[];
+  selectableFiles: ProjectFile[];
+  section: FileBrowserSection;
+  sectionLimits: Partial<Record<FileBrowserSection, number>>;
+  isSectionExpansionPending: boolean;
+  renderRow: (row: BrowserRow) => ReactNode;
+  selected: Set<string>;
+  selectAllInSection: (sectionFiles: ProjectFile[]) => void;
+  clearSection: (sectionFiles: ProjectFile[]) => void;
+  setSectionLimits: Dispatch<SetStateAction<Partial<Record<FileBrowserSection, number>>>>;
+  startSectionExpansion: TransitionStartFunction;
+  t: TranslateFn;
+}) {
+  const visibleLimit = sectionLimits[section] ?? INITIAL_SECTION_FILE_LIMIT;
+  const visibleRows = rows.slice(0, visibleLimit);
+  const hiddenCount = rows.length - visibleRows.length;
+
+  return (
+    <div className="df-section">
+      <div className="df-section-label">
+        {label}
+        <span className="df-section-count">{count}</span>
+        {selectableFiles.length > 0 ? (
+          <button
+            type="button"
+            className="df-select-all"
+            onClick={(e) => {
+              e.stopPropagation();
+              selectAllInSection(selectableFiles);
+            }}
+          >
+            {t('designFiles.selectAll')}
+          </button>
+        ) : null}
+        {selectableFiles.some((f) => selected.has(f.name)) ? (
+          <button
+            type="button"
+            className="df-select-all"
+            onClick={(e) => {
+              e.stopPropagation();
+              clearSection(selectableFiles);
+            }}
+          >
+            {t('designFiles.clearSelection')}
+          </button>
+        ) : null}
+      </div>
+      {visibleRows.map(renderRow)}
+      {hiddenCount > 0 ? (
+        <button
+          type="button"
+          className="df-section-more"
+          disabled={isSectionExpansionPending}
+          aria-busy={isSectionExpansionPending}
+          onClick={() =>
+            startSectionExpansion(() => {
+              setSectionLimits((curr) => ({
+                ...curr,
+                [section]: Math.min(rows.length, visibleLimit + SECTION_FILE_LIMIT_INCREMENT),
+              }));
+            })
+          }
+        >
+          <Icon name={isSectionExpansionPending ? 'spinner' : 'plus'} size={12} />
+          <span>
+            {t('designFiles.showMore', {
+              n: Math.min(hiddenCount, SECTION_FILE_LIMIT_INCREMENT),
+            })}
+          </span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function DfPreview({
   projectId,
   file,
@@ -547,6 +706,75 @@ function DfPreview({
       </div>
     </aside>
   );
+}
+
+function buildFolderRows(
+  files: ProjectFile[],
+  expandedFolders: ReadonlySet<string>,
+  preview: string | null,
+): BrowserRow[] {
+  const folders = new Map<string, ProjectFile[]>();
+
+  for (const file of files) {
+    const folder = topLevelFolder(file.name);
+    if (!folder) continue;
+    const bucket = folders.get(folder);
+    if (bucket) {
+      bucket.push(file);
+    } else {
+      folders.set(folder, [file]);
+    }
+  }
+
+  const topLevelEntries: FolderRow[] = [];
+  for (const [folder, folderFiles] of folders) {
+    const sortedFiles = [...folderFiles].sort((a, b) => b.mtime - a.mtime);
+    const key = folder;
+    const expanded = expandedFolders.has(key);
+    const folderRow: FolderRow = {
+      type: 'folder',
+      key,
+      label: folder,
+      files: sortedFiles,
+      expanded,
+      active: sortedFiles.some((file) => file.name === preview),
+      mtime: sortedFiles[0]?.mtime ?? 0,
+    };
+    topLevelEntries.push(folderRow);
+  }
+
+  topLevelEntries.sort((a, b) => b.mtime - a.mtime);
+
+  const rows: BrowserRow[] = [];
+  for (const entry of topLevelEntries) {
+    rows.push(entry);
+    if (entry.type === 'folder' && entry.expanded) {
+      rows.push(
+        ...entry.files.map((file) => ({
+          type: 'file' as const,
+          key: `${entry.key}/${file.name}`,
+          file,
+          depth: 1 as const,
+          mtime: file.mtime,
+        })),
+      );
+    }
+  }
+  return rows;
+}
+
+function topLevelFolder(name: string): string | null {
+  const normalized = name.replace(/^\/+/, '');
+  const separator = normalized.indexOf('/');
+  if (separator <= 0) return null;
+  return normalized.slice(0, separator);
+}
+
+function displayFileName(name: string, depth: 0 | 1): string {
+  if (depth === 0) return name;
+  const firstSeparator = name.indexOf('/');
+  if (firstSeparator < 0) return name;
+  return name.slice(firstSeparator + 1) || name;
 }
 
 function sectionFor(file: ProjectFile): Section {
