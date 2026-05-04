@@ -40,6 +40,7 @@ import { lintArtifact, renderFindingsForAgent } from './lint-artifact.js';
 import { loadCraftSections } from './craft.js';
 import { stageActiveSkill } from './cwd-aliases.js';
 import { generateMedia } from './media.js';
+import { inspectProjectPreview } from './visual-inspector.js';
 import {
   AUDIO_DURATIONS_SEC,
   AUDIO_MODELS_BY_KIND,
@@ -154,7 +155,7 @@ export function normalizeCommentAttachments(input) {
         comment,
         currentText: compactString(raw.currentText, 160),
         pagePosition: normalizeAttachmentPosition(raw.pagePosition),
-        htmlHint: compactString(raw.htmlHint, 180),
+        htmlHint: compactString(raw.htmlHint, 4000),
       };
     })
     .filter(Boolean)
@@ -166,23 +167,22 @@ export function renderCommentAttachmentHint(commentAttachments) {
   const lines = [
     '',
     '',
-    '<attached-preview-comments>',
-    'Scope: edit the target element by default. Use the smallest necessary parent wrapper only if the target cannot satisfy the comment. Preserve stable ids and unrelated siblings.',
+    'Selected preview elements:',
+    'Default scope: edit the selected rendered element in its listed file. Use the smallest necessary parent wrapper only if the target cannot satisfy the request. Preserve stable ids and unrelated siblings. Do not create a separate sibling HTML artifact for selected-element edits.',
   ];
   for (const item of commentAttachments) {
     lines.push(
       '',
-      `${item.order}. ${item.elementId}`,
+      `Element ${item.order}: ${item.elementId}`,
       `file: ${item.filePath}`,
       `selector: ${item.selector}`,
       `label: ${item.label || '(unlabeled)'}`,
       `position: ${formatAttachmentPosition(item.pagePosition)}`,
       `currentText: ${item.currentText || '(empty)'}`,
       `htmlHint: ${item.htmlHint || '(none)'}`,
-      `comment: ${item.comment}`,
+      `userRequest: ${item.comment}`,
     );
   }
-  lines.push('</attached-preview-comments>');
   return lines.join('\n');
 }
 
@@ -696,6 +696,46 @@ export async function startServer({ port = 7456, host = process.env.OD_BIND_HOST
     next();
   });
   const db = openDatabase(PROJECT_ROOT, { dataDir: RUNTIME_DATA_DIR });
+
+  app.post('/api/projects/:id/preview/inspect', async (req, res) => {
+    try {
+      const filePath =
+        typeof req.body?.file === 'string' && req.body.file.trim()
+          ? req.body.file.trim()
+          : 'index.html';
+      const file = await readProjectFile(PROJECTS_DIR, req.params.id, filePath);
+      const inspectable =
+        file.mime === 'text/html' ||
+        file.mime === 'image/svg+xml' ||
+        /\.(html?|svg)$/i.test(filePath);
+      if (!inspectable) {
+        return res.status(400).json({ error: 'preview inspect supports HTML and SVG files only' });
+      }
+
+      const rawPath = filePath
+        .split('/')
+        .map((segment) => encodeURIComponent(segment))
+        .join('/');
+      const url = `http://127.0.0.1:${resolvedPort}/api/projects/${encodeURIComponent(req.params.id)}/raw/${rawPath}`;
+      const root = projectDir(PROJECTS_DIR, req.params.id);
+      const report = await inspectProjectPreview({
+        projectId: req.params.id,
+        projectRoot: root,
+        outputRoot: root,
+        filePath,
+        url,
+        frames: req.body?.frames,
+        intervalMs: req.body?.intervalMs ?? req.body?.interval,
+        width: req.body?.width,
+        height: req.body?.height,
+        fullPage: req.body?.fullPage === true,
+      });
+      res.json(report);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(500).json({ error: message });
+    }
+  });
 
   if (process.env.OD_CODEX_DISABLE_PLUGINS === '1') {
     console.log('[od] Codex plugins disabled via OD_CODEX_DISABLE_PLUGINS=1');
@@ -2530,6 +2570,7 @@ export async function startServer({ port = 7456, host = process.env.OD_BIND_HOST
       designSystemId,
       attachments = [],
       commentAttachments = [],
+      activeFilePath = null,
       model,
       reasoning,
     } = chatBody;
@@ -2604,6 +2645,26 @@ export async function startServer({ port = 7456, host = process.env.OD_BIND_HOST
             }
           })
       : [];
+    const safeActiveFilePath =
+      cwd && typeof activeFilePath === 'string' && activeFilePath.length > 0
+        ? (() => {
+            try {
+              const abs = path.resolve(cwd, activeFilePath);
+              return (abs === cwd || abs.startsWith(cwd + path.sep)) && fs.existsSync(abs)
+                ? activeFilePath
+                : null;
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+    const selectedEditFiles = [
+      ...new Set(
+        safeCommentAttachments
+          .map((item) => item.filePath)
+          .filter((filePath) => typeof filePath === 'string' && filePath.length > 0),
+      ),
+    ];
 
     // Local code agents don't accept a separate "system" channel the way the
     // Messages API does — we fold the skill + design-system prompt into the
@@ -2618,8 +2679,16 @@ export async function startServer({ port = 7456, host = process.env.OD_BIND_HOST
           .map((f) => `- ${f.name}`)
           .join('\n')}`
       : '\nThis folder is empty. Choose a clear, descriptive filename for whatever you create.';
+    const activeFileHint = safeActiveFilePath
+      ? `\n\nActive preview file: \`${safeActiveFilePath}\`. For edits, revisions, visual tweaks, selected-element changes, or requests that refer to the current design/page, modify this file in place. Do not create sibling copies like \`name-2.html\`, \`name-5.html\`, or blank handoff files. Create a new file only when the user explicitly asks for a separate new artifact.`
+      : '';
+    const selectedEditFileHint = selectedEditFiles.length
+      ? `\n\nSelected edit target file${selectedEditFiles.length === 1 ? '' : 's'}: ${selectedEditFiles
+          .map((filePath) => `\`${filePath}\``)
+          .join(', ')}. Apply selected-element edits only inside these files unless the user explicitly asks for cross-file changes.`
+      : '';
     const cwdHint = cwd
-      ? `\n\nYour working directory: ${cwd}\nWrite project files relative to it (e.g. \`index.html\`, \`assets/x.png\`). The user can browse those files in real time.${filesListBlock}`
+      ? `\n\nYour working directory: ${cwd}\nWrite project files relative to it (e.g. \`index.html\`, \`assets/x.png\`). The user can browse those files in real time.${filesListBlock}${activeFileHint}${selectedEditFileHint}`
       : '';
     const attachmentHint = safeAttachments.length
       ? `\n\nAttached project files: ${safeAttachments.map((p) => `\`${p}\``).join(', ')}`
