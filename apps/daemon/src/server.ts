@@ -645,13 +645,16 @@ export async function startServer({ port = 7456, host = process.env.OD_BIND_HOST
     const schemes = ['http', 'https'];
     const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
     return new Set(
-      ports.flatMap((p) => [
-        ...schemes.flatMap((s) => loopbackHosts.map((h) => `${s}://${h}:${p}`)),
-        // When bound to a specific non-loopback address (e.g. Tailscale,
-        // LAN IP, or 0.0.0.0), allow browser requests from that address
-        // too so the documented --host escape hatch remains usable.
-        ...schemes.map((s) => `${s}://${host}:${p}`),
-      ]),
+      [
+        ...ports.flatMap((p) => [
+          ...schemes.flatMap((s) => loopbackHosts.map((h) => `${s}://${h}:${p}`)),
+          // When bound to a specific non-loopback address (e.g. Tailscale,
+          // LAN IP, or 0.0.0.0), allow browser requests from that address
+          // too so the documented --host escape hatch remains usable.
+          ...schemes.map((s) => `${s}://${host}:${p}`),
+        ]),
+        ...readAllowedOriginsEnv(),
+      ],
     );
   }
 
@@ -3353,10 +3356,13 @@ export function isLocalSameOrigin(req, port) {
   const bindHost = process.env.OD_BIND_HOST || '127.0.0.1';
   const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
   const allowedHosts = new Set(
-    ports.flatMap((p) => [
-      ...loopbackHosts.map((h) => `${h}:${p}`),
-      `${bindHost}:${p}`,
-    ]),
+    [
+      ...ports.flatMap((p) => [
+        ...loopbackHosts.map((h) => `${h}:${p}`),
+        `${bindHost}:${p}`,
+      ]),
+      ...readAllowedOriginHostsEnv(),
+    ],
   );
 
   // Reject unknown Host first (DNS rebinding / Host header attack)
@@ -3367,10 +3373,101 @@ export function isLocalSameOrigin(req, port) {
 
   const schemes = ['http', 'https'];
   const allowedOrigins = new Set(
-    ports.flatMap((p) => [
-      ...schemes.flatMap((s) => loopbackHosts.map((h) => `${s}://${h}:${p}`)),
-      ...schemes.map((s) => `${s}://${bindHost}:${p}`),
-    ]),
+    [
+      ...ports.flatMap((p) => [
+        ...schemes.flatMap((s) => loopbackHosts.map((h) => `${s}://${h}:${p}`)),
+        ...schemes.map((s) => `${s}://${bindHost}:${p}`),
+      ]),
+      ...readAllowedOriginsEnv(),
+    ],
   );
   return allowedOrigins.has(String(origin));
+}
+
+let cachedAllowedOriginsRaw = null;
+let cachedAllowedOrigins = [];
+
+export function readAllowedOriginsEnv() {
+  const raw = process.env.OD_ALLOWED_ORIGINS || '';
+  if (raw === cachedAllowedOriginsRaw) return cachedAllowedOrigins;
+
+  const origins = new Set();
+  for (const entry of raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)) {
+    const parsed = parseAllowedOriginEntry(entry);
+    if (parsed.origin) {
+      origins.add(parsed.origin);
+    } else {
+      console.warn(
+        `OD_ALLOWED_ORIGINS: ignoring invalid entry ${JSON.stringify(parsed.displayEntry)}: ${parsed.reason}`,
+      );
+    }
+  }
+
+  cachedAllowedOriginsRaw = raw;
+  cachedAllowedOrigins = [...origins];
+  return cachedAllowedOrigins;
+}
+
+export function readAllowedOriginHostsEnv() {
+  return [
+    ...new Set(
+      readAllowedOriginsEnv()
+        .map((origin) => {
+          try {
+            return new URL(origin).host;
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function parseAllowedOriginEntry(entry) {
+  let url;
+  try {
+    url = new URL(entry);
+  } catch {
+    return {
+      origin: null,
+      displayEntry: entry,
+      reason: 'expected an absolute http:// or https:// origin',
+    };
+  }
+
+  const displayEntry = `${url.protocol}//${url.host}${url.pathname}${url.search}${url.hash}`;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return {
+      origin: null,
+      displayEntry,
+      reason: 'scheme must be http or https',
+    };
+  }
+  if (url.username || url.password) {
+    return {
+      origin: null,
+      displayEntry,
+      reason: 'credentials are not allowed',
+    };
+  }
+  if (url.pathname !== '' && url.pathname !== '/') {
+    return {
+      origin: null,
+      displayEntry,
+      reason: 'origins cannot include a path',
+    };
+  }
+  if (url.search || url.hash) {
+    return {
+      origin: null,
+      displayEntry,
+      reason: 'origins cannot include query strings or fragments',
+    };
+  }
+
+  return { origin: url.origin, displayEntry, reason: null };
 }
